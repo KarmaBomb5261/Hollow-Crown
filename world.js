@@ -417,9 +417,41 @@ function campfire() {
   const g = new THREE.Group(), wood = km('woodD', () => E.mat('plank', 0x4a3020, { rep: 1 }));
   const pit = AS.prop('stone_fire_pit', 1.7); if (pit) { pit.position.y = -0.08; g.add(pit); }
   for (let i = 0; i < 5; i++) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.2, 5), wood); l.position.y = 0.15; l.rotation.set(Math.PI / 2, i * 1.25, 0); l.rotateX(0.25); g.add(l); }
-  const f = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1, 7), km('flame', () => new THREE.MeshStandardMaterial({ color: 0xffa040, emissive: 0xff7a20, emissiveIntensity: 5, transparent: true, opacity: 0.85 }))); f.position.y = 0.6; g.add(f); g.userData.flame = f;
+  const f = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1, 7), FIRE_MAT); f.position.y = 0.6; g.add(f); g.userData.flame = f;
   return g;
 }
+// ---------- lanterns, lamps and braziers ----------
+// One shared glass material: the game raises its glow at dusk and lowers it at dawn. Each light also joins GLOWS,
+// which the game turns into warm pools on the ground and a few real lights near you.
+export const LAMP_GLASS = new THREE.MeshStandardMaterial({ color: 0xffd8a0, emissive: 0xffa850, emissiveIntensity: 0.3, roughness: 0.4 });
+export const FIRE_MAT = new THREE.MeshStandardMaterial({ color: 0xffa040, emissive: 0xff7a20, emissiveIntensity: 5, transparent: true, opacity: 0.85 });
+export const GLOWS = [];   // { x, y, z, c: [r, g, b], r, k, fire }
+export const FLAMES = [];  // flame meshes to flicker
+const LAMP_COL = [1, 0.62, 0.3], FIRE_COL = [1, 0.48, 0.16];
+export function addGlow(x, y, z, o = {}) { const g = { x, y, z, c: o.c ?? (o.fire ? FIRE_COL : LAMP_COL), r: o.r ?? (o.fire ? 13 : 9), k: o.k ?? (o.fire ? 1.6 : 1), fire: !!o.fire, list: o.list ?? null }; (o.list ?? GLOWS).push(g); return g; }
+function lampPost(style) {
+  const g = new THREE.Group(), wood = km('lampWood', () => E.mat('bark', 0x3a2a1c, { rep: 1 })), iron = km('lampIron', () => E.mat('metal', 0x2a2a2c, { m: 0.8, r: 0.5 }));
+  if (style === 'eastern') { // a stone lantern: foot, pillar, firebox and a wide cap
+    const st = km('lampStone', () => E.mat('stone', 0x9a968c, { rep: 1, bump: 3 }));
+    const parts = [[new THREE.CylinderGeometry(0.34, 0.4, 0.22, 8), st, 0.11], [new THREE.CylinderGeometry(0.12, 0.14, 0.9, 8), st, 0.66], [new THREE.BoxGeometry(0.5, 0.12, 0.5), st, 1.17], [new THREE.BoxGeometry(0.3, 0.32, 0.3), LAMP_GLASS, 1.39], [new THREE.ConeGeometry(0.5, 0.32, 4), st, 1.72], [new THREE.SphereGeometry(0.07, 8, 6), st, 1.92]];
+    for (const [geo, m, y] of parts) { const o = new THREE.Mesh(geo, m); o.position.y = y; if (geo.type === 'ConeGeometry') o.rotation.y = Math.PI / 4; g.add(o); }
+    g.userData.head = 1.39; return g; }
+  const tall = style === 'road' ? 3.2 : 2.7;
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, tall, 6), style === 'desert' ? iron : wood); post.position.y = tall / 2; g.add(post);
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.62), style === 'desert' ? iron : wood); arm.position.set(0, tall - 0.12, 0.28); g.add(arm);
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.16, 4), iron); cap.position.set(0, tall - 0.24, 0.55); cap.rotation.y = Math.PI / 4; g.add(cap);
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.28, 0.2), LAMP_GLASS); box.position.set(0, tall - 0.46, 0.55); g.add(box);
+  const foot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 0.24), iron); foot.position.set(0, tall - 0.61, 0.55); g.add(foot);
+  g.userData.head = tall - 0.46; g.userData.out = 0.55; return g;
+}
+function brazierModel() { // an iron bowl on three legs with a fire in it
+  const g = new THREE.Group(), iron = km('lampIron', () => E.mat('metal', 0x2a2a2c, { m: 0.8, r: 0.5 }));
+  for (let i = 0; i < 3; i++) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 1.1, 5), iron); const a = i * 2.09; l.position.set(Math.cos(a) * 0.22, 0.52, Math.sin(a) * 0.22); l.rotation.set(Math.sin(a) * 0.25, 0, -Math.cos(a) * 0.25); g.add(l); }
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.22, 0.24, 10, 1, true), iron); bowl.material.side = THREE.DoubleSide; bowl.position.y = 1.1; g.add(bowl);
+  const f = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.7, 7), FIRE_MAT); f.position.y = 1.45; g.add(f); g.userData.flame = f; FLAMES.push(f);
+  return g;
+}
+function logSeat() { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 1.6, 7), km('woodD', () => E.mat('plank', 0x4a3020, { rep: 1 }))); m.rotation.z = Math.PI / 2; m.position.y = 0.2; return m; }
 function stone(w, h, d, c = 0x8a8a84) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), km('stone' + c, () => E.mat('stone', c, { rep: 1, bump: 3 }))); m.castShadow = m.receiveShadow = true; return m; }
 function tower() {
   const g = new THREE.Group(), s = km('stoneT', () => E.mat('stone', 0x7a7670, { rep: 2, bump: 3 }));
@@ -439,7 +471,7 @@ function dungeonDoor(theme) {
   for (const s of [-1, 1]) { const o = stone(0.9, 3.6, 0.9, c); o.position.set(s * 1.7, 1.8, 0.4); g.add(o); }
   const lin = stone(4.4, 0.8, 1.1, c); lin.position.set(0, 3.9, 0.4); g.add(lin);
   const dark = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 3.4), km('dark', () => new THREE.MeshStandardMaterial({ color: 0x050403 }))); dark.position.set(0, 1.7, 0.5); g.add(dark);
-  g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  g.traverse(o => { if (o.isMesh) { o.castShadow = !o.material.transparent; o.receiveShadow = true; } });
   return g;
 }
 
@@ -596,10 +628,18 @@ function buildTown(P, scene) {
   buildFort(T, group);
   if ((s === 'norse' || s === 'frost') && T.size !== 'village' && !T.capital) for (let i = 0; i < 56; i++) { const a = (i / 56) * Math.PI * 2; if (Math.abs(Math.sin(a)) < 0.09 || Math.abs(Math.cos(a)) < 0.09) continue; const x = T.x + Math.cos(a) * 40, z = T.z + Math.sin(a) * 40; if (RD(x, z) < 5) continue; const lg = M.palisadeLog(3.6 + (i % 3) * 0.3); lg.position.set(x, H(x, z) - 0.3, z); group.add(lg); }
   const cf = campfire(); cf.position.set(T.x, T.h, T.z); group.add(cf); P.flame = cf.userData.flame;
+  addGlow(T.x, T.h + 0.8, T.z, { fire: true });
+  // lanterns: by the doors of houses and around the square (fewer in villages)
+  { const ls = s === 'eastern' ? 'eastern' : s === 'desert' ? 'desert' : 'wood', every = T.size === 'village' ? 3 : 2, lr = rng(Math.round(T.x * 7 + T.z * 13));
+    const put = (x, z, rot) => { if (Math.abs(H(x, z) - T.h) > 1.5) return; const L = lampPost(ls); L.position.set(x, H(x, z), z); L.rotation.y = rot; group.add(L);
+      const out = L.userData.out || 0; addGlow(x + Math.sin(rot) * out, H(x, z) + L.userData.head, z + Math.cos(rot) * out); addCircle(x, z, 0.25); };
+    P.boxes.forEach((b, i) => { if (i % every) return; const dx = T.x - b.x, dz = T.z - b.z, dl = Math.hypot(dx, dz) || 1, off = Math.max(b.w || 6, b.d || 5) / 2 + 2.2, side = lr() < 0.5 ? -1.6 : 1.6;
+      const x = b.x + dx / dl * off - dz / dl * side, z = b.z + dz / dl * off + dx / dl * side; put(x, z, Math.atan2(dx, dz)); });
+    const nSq = T.size === 'village' ? 2 : 4; for (let i = 0; i < nSq; i++) { const a = i / nSq * Math.PI * 2 + 0.4, x = T.x + Math.cos(a) * 9, z = T.z + Math.sin(a) * 9; put(x, z, Math.atan2(T.x - x, T.z - z)); } }
   for (const st of P.stations) { const o = stationModel(st.kind); o.position.copy(st.pos); o.rotation.y = st.rot ?? 0; group.add(o); }
   for (const n of P.npcs) { const m = M.buildRace(n.def.race, M.personLook(n.def.id, n.def.race, npcGender(n.def))); n.mesh.add(m); }
   tileUV(group, 0.3);
-  group.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  group.traverse(o => { if (o.isMesh) { o.castShadow = !o.material.transparent; o.receiveShadow = true; } });
   scene.add(group); for (const n of P.npcs) scene.add(n.mesh); P.built = true;
 }
 
@@ -615,6 +655,10 @@ function poiDecor(p) {
   else if (p.kind === 'tower') at(tower(), 0, 0, r() * 6);
   else if (p.kind === 'peak') { for (let i = 0; i < 5; i++) { const o = stone(1.4 - i * 0.2, 0.8, 1.4 - i * 0.2, 0xa8a8a4); at(o, 0, 0).position.y += 0.4 + i * 0.75; } }
   else if (p.kind === 'dungeon') { const d = dungeonDoor(theme); const rot = Math.atan2(-p.x, -p.z); at(d, 0, 0, rot); g.userData.door = new THREE.Vector3(p.x + Math.sin(rot) * 1.2, y, p.z + Math.cos(rot) * 1.2); }
+  const gl = g.userData.glows = [];
+  if (p.kind === 'camp') addGlow(p.x, y + 0.8, p.z, { fire: true, list: gl });
+  else if (p.kind === 'ruin') { const a = r() * 6.28, f = at(campfire(), Math.cos(a) * 4, Math.sin(a) * 4); g.userData.flame = f.userData.flame; for (const k of [-1, 1]) at(logSeat(), Math.cos(a) * 4 + Math.cos(a + 1.57) * 1.6 * k, Math.sin(a) * 4 + Math.sin(a + 1.57) * 1.6 * k, a); addGlow(f.position.x, f.position.y + 0.8, f.position.z, { fire: true, list: gl }); }
+  else if (p.kind === 'dungeon' && g.userData.door) { const rot = Math.atan2(-p.x, -p.z); for (const k of [-1, 1]) { const dx = Math.sin(rot) * 3 + Math.cos(rot) * 2.6 * k, dz = Math.cos(rot) * 3 - Math.sin(rot) * 2.6 * k, b = at(brazierModel(), dx, dz); addGlow(b.position.x, b.position.y + 1.5, b.position.z, { fire: true, r: 10, k: 1.2, list: gl }); } }
   if (['camp', 'ruin', 'lair', 'tower'].includes(p.kind)) { const ch = M.chest(); const a = r() * 6.28; at(ch, Math.cos(a) * 3.5, Math.sin(a) * 3.5, r() * 6); g.userData.chest = ch; }
   return g;
 }
@@ -626,12 +670,43 @@ export function makePlaces(scene) {
     // Build decorations for places within reach; drop those far behind.
     update(px, pz) {
       for (const p of POIS) { if (p.core) continue; const d = Math.hypot(p.x - px, p.z - pz), has = live.get(p.id);
-        if (d < 500 && !has) { const g = poiDecor(p); scene.add(g); const o = { p, g, chest: g.userData.chest, door: g.userData.door, flame: g.userData.flame, orb: g.userData.orb, circles: [] };
+        if (d < 500 && !has) { const g = poiDecor(p); scene.add(g); const o = { p, g, chest: g.userData.chest, door: g.userData.door, flame: g.userData.flame, orb: g.userData.orb, glows: g.userData.glows || [], circles: [] };
           if (o.chest) addCircle(o.chest.position.x, o.chest.position.z, 0.7, o.circles); if (p.kind === 'tower') addCircle(p.x, p.z, 3.8, o.circles); if (p.kind === 'shrine') addCircle(p.x, p.z, 1.7, o.circles);
           live.set(p.id, o); }
-        else if (d > 620 && has) { scene.remove(has.g); removeCircles(has.circles); live.delete(p.id); } }
+        else if (d > 620 && has) { scene.remove(has.g); has.g.traverse(o => { const fi = FLAMES.indexOf(o); if (fi >= 0) FLAMES.splice(fi, 1); }); has.g.traverse(o => { if (o.isInstancedMesh) o.dispose(); o.geometry?.dispose(); }); removeCircles(has.circles); live.delete(p.id); } }
     },
   };
+}
+
+// ---------- lampposts along the roads, and campfires at rest stops ----------
+// A post every ~110 m on alternating sides (none inside towns, in water or on steep ground), as two instanced meshes,
+// and now and then a rest stop off the road with a campfire and logs to sit on.
+function nearBox(x, z, pad) { for (const b of boxes) if (Math.abs(x - b.x) < (b.hw || 3) + pad + 3 && Math.abs(z - b.z) < (b.hd || 3) + pad + 3) return true; return false; }
+function roadLamps(scene) {
+  const spots = [], rests = [], r = rng(911), townNear = (x, z) => Object.values(TOWNS).some(T => Math.hypot(T.x - x, T.z - z) < (T.size === 'village' ? 70 : 110)) || Math.hypot(VIL.x - x, VIL.z - z) < 90;
+  let n = 0;
+  for (const road of RG.ROADS) { let acc = 55 + r() * 50;
+    for (let i = 1; i < road.length; i++) { const [ax, az] = road[i - 1], [bx, bz] = road[i], L = Math.hypot(bx - ax, bz - az); if (L < 0.1) continue; const ux = (bx - ax) / L, uz = (bz - az) / L;
+      for (let t = acc; t < L; t += 110) { const side = (n++ % 2) ? 1 : -1, cx = ax + ux * t, cz = az + uz * t, x = cx - uz * 3.6 * side, z = cz + ux * 3.6 * side, y = H(x, z);
+        if (y < WATER + 0.6 || townNear(x, z) || E.normalAt(H, x, z).y < 0.88 || nearSite(x, z, 2) || RD(x, z) < 2.4) continue;
+        spots.push({ x, y, z, rot: Math.atan2(cx - x, cz - z) });
+        if (r() < 0.12) { const fx = cx - uz * 11 * side, fz = cz + ux * 11 * side, fy = H(fx, fz); if (fy > WATER + 0.8 && E.normalAt(H, fx, fz).y > 0.93 && RD(fx, fz) > 6 && !nearSite(fx, fz, 6)) rests.push({ x: fx, y: fy, z: fz, rot: Math.atan2(cx - fx, cz - fz) }); } }
+      acc = ((acc - L) % 110 + 110) % 110; } }
+  // instanced posts and lanterns
+  const proto = lampPost('road'), parts = []; proto.updateMatrixWorld(true); proto.traverse(o => { if (o.isMesh) parts.push(o); });
+  const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+  for (const pt of parts) { const im = new THREE.InstancedMesh(pt.geometry, pt.material, spots.length); im.castShadow = pt.material !== LAMP_GLASS; im.receiveShadow = true;
+    spots.forEach((s2, i) => { mtx.compose(new THREE.Vector3(s2.x, s2.y, s2.z), q.setFromAxisAngle(up, s2.rot), one).multiply(pt.matrixWorld); im.setMatrixAt(i, mtx); });
+    im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); scene.add(im); }
+  for (const s2 of spots) { addCircle(s2.x, s2.z, 0.22); addGlow(s2.x + Math.sin(s2.rot) * 0.55, s2.y + proto.userData.head, s2.z + Math.cos(s2.rot) * 0.55, { r: 8, k: 0.9 }); }
+  for (const rs of rests) addGlow(rs.x, rs.y + 0.8, rs.z, { fire: true });
+  return { spots, list: rests, live: new Map(),
+    // the rest-stop fires are built only near you
+    update(px, pz) { for (const rs of rests) { const d = Math.hypot(rs.x - px, rs.z - pz), has = this.live.get(rs);
+      if (d < 380 && !has) { const g = new THREE.Group(), cf = campfire(); g.add(cf); FLAMES.push(cf.userData.flame);
+        for (let k = 0; k < 3; k++) { const a = rs.rot + Math.PI / 2 + (k - 1) * 1.3, sx = Math.cos(a) * 2.1, sz = Math.sin(a) * 2.1, s3 = logSeat(); s3.position.set(sx, H(rs.x + sx, rs.z + sz) - rs.y + 0.02, sz); s3.rotation.y = -a; g.add(s3); }
+        g.position.set(rs.x, rs.y, rs.z); g.traverse(o => { if (o.isMesh) { o.castShadow = !o.material.transparent; o.receiveShadow = true; } }); scene.add(g); const circles = []; addCircle(rs.x, rs.z, 0.9, circles); this.live.set(rs, { g, circles, flame: cf.userData.flame }); }
+      else if (d > 460 && has) { scene.remove(has.g); const fi = FLAMES.indexOf(has.flame); if (fi >= 0) FLAMES.splice(fi, 1); removeCircles(has.circles); this.live.delete(rs); } } } };
 }
 
 // ---------- the old Vale and the towns ----------
@@ -653,7 +728,7 @@ export function buildWorld(scene, { touch = false } = {}) {
   for (let i = 0; i < 5; i++) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 1.4, 6), E.mat('bark', 0x3a2a1a)); l.position.set(fx, VIL.h + 0.15, fz); l.rotation.set(Math.PI / 2, i * 1.25, 0); l.rotateX(0.25); scene.add(l); }
   const flame = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.2, 8), new THREE.MeshStandardMaterial({ color: 0xffa040, emissive: 0xff7a20, emissiveIntensity: 4, transparent: true, opacity: 0.85 }));
   flame.position.set(fx, VIL.h + 0.7, fz); scene.add(flame);
-  const fire = new THREE.PointLight(0xff8a3a, 20, 22, 1.6); fire.position.set(fx, VIL.h + 1.5, fz); scene.add(fire);
+  const fire = new THREE.PointLight(0xff8a3a, 20, 22, 1.6); fire.position.set(fx, VIL.h + 1.5, fz); addGlow(fx, VIL.h + 0.8, fz, { fire: true }); // not in the scene: the shared glow lights it
   out.fire = { light: fire, flame }; addCircle(fx, fz, 0.9);
   const station = (kind, label, obj, x, z, rot = 0) => { obj.position.set(x, VIL.h, z); obj.rotation.y = rot; scene.add(obj); addCircle(x, z, 0.8); out.stations.push({ kind, label, pos: obj.position, town: 'Harrowmere' }); };
   station('anvil', STATION_LABEL.anvil, M.anvil(), VIL.x - 12, VIL.z - 4, 0.6);
@@ -673,13 +748,13 @@ export function buildWorld(scene, { touch = false } = {}) {
   }
   const mound = new THREE.Mesh(new THREE.SphereGeometry(6, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), E.mat('grass', 0x5a6a36, { rep: 3 }));
   mound.position.set(BAR.x, BAR.h - 1.5, BAR.z - 18); mound.scale.set(1.4, 0.8, 1); scene.add(mound); addCircle(BAR.x, BAR.z - 18, 7);
-  const brazier = new THREE.PointLight(0x60d0ff, 14, 26, 1.5); brazier.position.set(BAR.x, BAR.h + 2.5, BAR.z - 8); scene.add(brazier);
+  addGlow(BAR.x, BAR.h + 2.5, BAR.z - 8, { c: [0.38, 0.8, 1], r: 14, k: 1.4 }); // the barrow's cold brazier
   for (const c of [CAMPS[8], CAMPS[14], CAMPS[15]]) for (let i = 0; i < 7; i++) { const a = (i / 7) * Math.PI * 2, x = c.x + Math.cos(a) * 9, z = c.z + Math.sin(a) * 9; const p = M.pillar(i % 2 ? 2 : 5, i % 2 === 1); p.position.set(x, H(x, z) - 0.2, z); scene.add(p); addCircle(x, z, 0.75); }
   // The first fifteen stand in the inner ring; the wider pantheon forms an outer ring around them.
   GODS.forEach((g, i) => {
     const inner = i < 15, n = inner ? 15 : GODS.length - 15, j = inner ? i : i - 15, r = inner ? 17 : 29, a = (j / n) * Math.PI * 2 + (inner ? 0 : Math.PI / n), x = RING.x + Math.cos(a) * r, z = RING.z + Math.sin(a) * r;
     const s = M.shrine(g.color); s.position.set(x, inner ? RING.h : Math.max(H(x, z), WATER + 0.5), z); s.rotation.y = Math.atan2(RING.x - x, RING.z - z); scene.add(s); addCircle(x, z, 1.6);
-    s.userData.orb.material = s.userData.orb.material.clone(); const glow = new THREE.PointLight(g.color, 0, 9, 2); glow.position.set(x, s.position.y + 2.6, z); scene.add(glow);
+    s.userData.orb.material = s.userData.orb.material.clone(); const gc = new THREE.Color(g.color), glow = { intensity: 0, g: addGlow(x, s.position.y + 2.6, z, { c: [gc.r, gc.g, gc.b], r: 7, k: 0 }) };
     const om = s.userData.orb.material; out.ringMarks.push({ god: g, orb: s.userData.orb, glow, base: om.emissiveIntensity ?? 1, col: om.color.clone(), em: om.emissive?.clone(), dim: new THREE.Color(0x2a2a30) });
     // the god's own shrine, out in the land of its mythology
     const site = GOD_SITES[g.key], fs = M.shrine(g.color), fy = Math.max(H(site.x, site.z), WATER + 0.5); fs.position.set(site.x, fy, site.z); fs.rotation.y = hash(i, 9) * 6.28; scene.add(fs); addCircle(site.x, site.z, 1.6);
@@ -692,6 +767,11 @@ export function buildWorld(scene, { touch = false } = {}) {
   const [fx2, fz2] = spotNear(PLACES.ruins.x + 6, PLACES.ruins.z + 4, 4, cr); const tab = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.65, 0.12), E.mat('stone', 0xb89a70, { rep: 1, bump: 4 })); tab.position.set(fx2, H(fx2, fz2) + 0.32, fz2); tab.rotation.set(-0.2, 0.6, 0.1); scene.add(tab);
   const tabGlow = new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffd070, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false })); tabGlow.position.copy(tab.position); scene.add(tabGlow);
   out.fetch = { tablet: { mesh: tab, glow: tabGlow, pos: tab.position } };
+  // Core towns' lanterns around their squares
+  for (const [cx, cz, cy, ls] of [[VIL.x, VIL.z, VIL.h, 'wood'], [TOWNS.ravensholm.x, TOWNS.ravensholm.z, TOWNS.ravensholm.h, 'wood'], [TOWNS.karumsahr.x, TOWNS.karumsahr.z, TOWNS.karumsahr.h, 'desert']])
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + 0.25, rr = i % 2 ? 11 : 15, x = cx + Math.cos(a) * rr, z = cz + Math.sin(a) * rr; if (nearBox(x, z, 1.2)) continue; const L = lampPost(ls), rot = Math.atan2(cx - x, cz - z), y = H(x, z);
+      L.position.set(x, y, z); L.rotation.y = rot; L.traverse(o => { if (o.isMesh) o.castShadow = true; }); scene.add(L); addCircle(x, z, 0.25); addGlow(x + Math.sin(rot) * 0.55, y + L.userData.head, z + Math.cos(rot) * 0.55); }
+  out.glows = GLOWS; out.flames = FLAMES; out.rests = roadLamps(scene);
   // Regional towns: laid out now (people and stations have places), built when you come near.
   for (const [k, T] of Object.entries(TOWNS)) { if (['harrowmere', 'ravensholm', 'karumsahr'].includes(k)) continue; out.townPlans.push(planTown(k, T, out)); }
   out.updateTowns = (px, pz) => { for (const P of out.townPlans) { const d = Math.hypot(P.T.x - px, P.T.z - pz); if (!P.built && d < 900) buildTown(P, scene); if (P.built) { const v = d < 1300; if (P.group.visible !== v) { P.group.visible = v; for (const n of P.npcs) n.mesh.visible = v; } } } };
@@ -711,7 +791,7 @@ function buildCoreTowns(scene, out, _st, vilB = []) {
   st(R, 'anvil', M.anvil(), -12, -10, 0.4);
   st(R, 'bench', benchModel(), 14, -11, -0.4);
   st(R, 'smelter', smelterModel(), -16, -7, 0.4);
-  const fireR = new THREE.PointLight(0xff8a3a, 16, 20, 1.6); fireR.position.set(R.x, R.h + 1.5, R.z); scene.add(fireR); addCircle(R.x, R.z, 0.9);
+  const fireR = new THREE.PointLight(0xff8a3a, 16, 20, 1.6); fireR.position.set(R.x, R.h + 1.5, R.z); addGlow(R.x, R.h + 0.8, R.z, { fire: true }); addCircle(R.x, R.z, 0.9);
   const fl = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.3, 8), new THREE.MeshStandardMaterial({ color: 0xffa040, emissive: 0xff7a20, emissiveIntensity: 4, transparent: true, opacity: 0.85 })); fl.position.set(R.x, R.h + 0.7, R.z); scene.add(fl);
   out.fires = [{ light: fireR, flame: fl }];
   [[-16, -12, 0.3, 7, 6], [16, -14, -0.3, 6, 6], [-18, 10, 2.8, 6, 7], [18, 12, -2.8, 7, 6], [0, -22, 0, 9, 6], [-2, 22, 3.14, 7, 6]].forEach(([dx, dz, rot, w, d]) => put(M.mudhouse(w, d, 3 + (w % 2) * 0.8), K.x + dx, K.z + dz, rot, w / 2 + 0.2, d / 2 + 0.2, K.h));

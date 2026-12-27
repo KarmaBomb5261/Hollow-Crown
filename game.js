@@ -92,7 +92,7 @@ let D = null;
 
 // ---------- player models ----------
 let body = null;
-function buildBody() { if (body) scene.remove(body); body = M.buildRace(C().race, C().look); M.dress(body, wornArmor()); body.visible = false; scene.add(body); setHandWeapon(); }
+function buildBody() { if (body) drop(body); body = M.buildRace(C().race, C().look); M.dress(body, wornArmor()); body.visible = false; scene.add(body); setHandWeapon(); }
 // what the player wears, for the third-person body: each armor piece in its metal's colour (light armor in leather tones)
 function wornArmor() { const out = []; for (const sl of ['helmet', 'chest', 'greaves', 'boots', 'shield', 'cape']) { const g = S.eq?.[sl] && gearById(S.eq[sl]); if (!g) continue;
   const heavy = g.base === 'heavy' || (sl === 'shield' && g.base !== 'light'); out.push({ slot: sl, heavy, color: sl === 'cape' ? (S.dark ? 0x161010 : S.crown ? 0x4a1a6a : 0x7a2a2a) : heavy ? (IT.TIERS[g.tier ?? 0]?.color ?? 0x8a8d90) : [0x6a4a2a, 0x5a3a22, 0x4a3a2a, 0x3a2a1a][(g.tier ?? 0) % 4] }); } if ((S.dark || S.crown) && !out.some(o => o.slot === 'cape')) out.push({ slot: 'cape', heavy: false, color: S.dark ? 0x161010 : 0x4a1a6a }); return out; }
@@ -203,7 +203,7 @@ function bodyBox(root) {
 }
 // Swept test of a shot moving from a to b against an enemy's upright capsule (feet to head), so fast or
 // low shots no longer slip past small, tall or low-slung foes between frames.
-function shotHits(e, a, b, pad = 0.25) {
+function shotHits(e, a, b, pad = 0.35) {
   const k = (e.mesh.scale.x || 1) / (e.hs0 || 1), p = e.mesh.position, lo = p.y + (e.hy || 0) * k, hi = lo + (e.hh || e.cy * 1.8) * k, r = (e.hr || e.rad) * k + pad;
   const len = a.distanceTo(b), n = Math.max(1, Math.ceil(len / 0.2));
   if (Math.hypot((a.x + b.x) / 2 - p.x, (a.z + b.z) / 2 - p.z) > r + len / 2 + 0.1) return false;
@@ -211,13 +211,24 @@ function shotHits(e, a, b, pad = 0.25) {
     const dh = Math.hypot(x - p.x, z - p.z), dy = y < lo ? lo - y : y > hi ? y - hi : 0; if (dh * dh + dy * dy < r * r) return true; }
   return false;
 }
+// Glowing creatures (wisps, fire spirits, burning wheels...) light the ground around them like a lamp.
+// Measured once from how much of the body glows; small glowing eyes do not count.
+const glowCache = new Map();
+function creatureGlow(mesh, lit) {
+  const key = mesh.userData.kindKey; let a = 0, col = null, best = 0; mesh.updateMatrixWorld(true); const sc = new THREE.Vector3();
+  mesh.traverse(o => { if (!o.isMesh) return; for (const mt of (Array.isArray(o.material) ? o.material : [o.material])) { const e = mt.emissive, I = (mt.emissiveIntensity ?? 1) * (e ? Math.max(e.r, e.g, e.b) : 0), bc = mt.isMeshBasicMaterial && mt.blending === THREE.AdditiveBlending ? Math.max(mt.color.r, mt.color.g, mt.color.b) : 0, L = Math.max(I, bc); if (L < 0.6) continue;
+    if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere(); o.getWorldScale(sc); const r = o.geometry.boundingSphere.radius * Math.max(sc.x, sc.y, sc.z); if (r < 0.08) continue; a += r * r * Math.min(L, 3); if (r * r * L > best) { best = r * r * L; col = (e && I >= bc ? e : mt.color).clone(); } } });
+  if (lit) { a = Math.max(a, 0.6); col = col || lit; }
+  if (a < 0.25 || !col) return null; const m = Math.max(col.r, col.g, col.b) || 1;
+  return { c: [col.r / m, col.g / m, col.b / m], k: Math.min(1.6, 0.5 + a * 0.35), r: Math.min(12, 5 + a * 1.2) };
+}
 function spawn(key, x, z, camp = null) {
   const def = ENEMIES[key], mesh = bake(def.build());
-  const lights = []; mesh.traverse(o => { if (o.isLight && !def.boss) lights.push(o); }); lights.forEach(l => l.parent.remove(l));
+  const lights = []; mesh.traverse(o => { if (o.isLight) lights.push(o); }); const lit0 = lights[0]?.color?.clone(); lights.forEach(l => l.parent.remove(l)); // creatures glow through the shared glow, not real lights
   scene.add(mesh); mesh.position.set(x, H(x, z), z);
   const box = new THREE.Box3().setFromObject(mesh), size = box.getSize(new THREE.Vector3()), aim = shotSize(mesh, size), hb = bodyBox(mesh), hbS = hb.getSize(new THREE.Vector3());
   const e = { key, def, mesh, camp, L: 1, hp: 1, mhp: 1, dmgK: 1, home: new THREE.Vector2(x, z), state: 'idle', wt: 0, cd: 1, rcd: 2, wind: 0, dead: false, deathT: 0, walk: Math.random() * 5, tx: x, tz: z, hitT: 0,
-    cy: aim.h * 0.55, rad: Math.max(0.5, Math.min(2.5, Math.max(size.x, size.z) * 0.35)), shotR: Math.max(0.5, Math.min(2.5, aim.w * 0.35)), hh: Math.max(0.3, hbS.y), hr: Math.max(0.25, Math.min(3, Math.max(hbS.x, hbS.z) * 0.38)), hy: hb.min.y - mesh.position.y, hs0: mesh.scale.x || 1, alt: 0, slow: 0, fear: 0, stun: 0, poison: 0, poisonT: 0, burnT: 0, charge: 0, hostile: !def.peaceful && !def.wild, respawnT: 0 };
+    cy: aim.h * 0.55, rad: Math.max(0.5, Math.min(2.5, Math.max(size.x, size.z) * 0.35)), shotR: Math.max(0.5, Math.min(2.5, aim.w * 0.35)), hh: Math.max(0.3, hbS.y), hr: Math.max(0.25, Math.min(3, Math.max(hbS.x, hbS.z) * 0.38)), hy: hb.min.y - mesh.position.y, hs0: mesh.scale.x || 1, alt: 0, slow: 0, fear: 0, stun: 0, poison: 0, poisonT: 0, burnT: 0, charge: 0, hostile: !def.peaceful && !def.wild, respawnT: 0 }; e.glow = creatureGlow(mesh, lit0);
   reset(e); enemies.push(e); return e;
 }
 // Nothing you meet is ever far above you: a creature is held to a few levels over yours (bosses and named foes a little more),
@@ -235,7 +246,10 @@ const warden = spawn('warden', BAR.x, BAR.z - 6, W.CAMPS[10]);
 function nameFoe(e, name, mult = 2.4) { e.def = { ...e.def, name, hp: Math.round(e.def.hp * mult), xp: e.def.xp * 3, behav: { ...(e.def.behav || {}) } }; e.bonusL = (e.bonusL || 0) + 3; reset(e); return e; }
 // Places come alive as you approach: their creatures spawn within ~230 m and are put away beyond ~400 m.
 const live = new Map();
-function removeEnemy(e) { const i = enemies.indexOf(e); if (i >= 0) enemies.splice(i, 1); scene.remove(e.mesh); const ci = corpses.findIndex(c => c.e === e); if (ci >= 0) { if (corpses[ci].glow) scene.remove(corpses[ci].glow); corpses.splice(ci, 1); } if (targetE === e) targetE = null; }
+// Take a model out of the world and give its memory back. (Shapes other models still use are simply sent to the graphics
+// card again; the shared scanned bodies stay.) From The Hollow Crown II: long sessions no longer slow down.
+function drop(...ms) { for (const m of ms) { if (!m) continue; scene.remove(m); m.traverse(o => { if (o.isSkinnedMesh) { o.skeleton.dispose(); if (o.skeleton.bones.length > 2) return; } else if (o.isInstancedMesh) o.dispose(); o.geometry?.dispose(); }); } }
+function removeEnemy(e) { const i = enemies.indexOf(e); if (i >= 0) enemies.splice(i, 1); drop(e.mesh); const ci = corpses.findIndex(c => c.e === e); if (ci >= 0) { if (corpses[ci].glow) scene.remove(corpses[ci].glow); corpses.splice(ci, 1); } if (targetE === e) targetE = null; }
 function poiCleared(p) { if (p.elder) { if (!S.elders?.[p.id]) return false; if (C()?.lvl >= SK.MAX_LEVEL) { const t = S.elderRe?.[p.id]; return t != null && nowT() - t < 7; } return true; } /* beaten elders return for a level 120 rematch once you reach 100, every 7 days */ const t = S.cleared[p.id]; if (t == null) return false; /* a camp you emptied comes back after 6 hours, not 3 days, while a kill quest still needs its creatures */ const lim = p.core ? 1 : (killNeed.size && p.types?.some(k => killNeed.has(p.region + ':' + k) || killNeed.has('*:' + k)) ? 0.25 : 3); return S.days + S.hour / 24 - t < lim; }
 let killNeed = new Set();
 function killNeedUpdate() { killNeed = new Set(); for (const q of TW.QUESTS) if (q.kind === 'kill' && S.tq?.[q.id]?.state === 'active') killNeed.add((q.region || '*') + ':' + q.target); }
@@ -256,7 +270,7 @@ function updateCompanionsWorld(dt) { // the ones not yet with you stand in their
   if (!C()) return;
   for (const cd of COMPANIONS) { const T = TW.TOWNS[cd.town]; if (!T) continue; const mine = S.comp?.id === cd.id, d = Math.hypot(T.x + cd.at[0] - P.pos.x, T.z + cd.at[1] - P.pos.z), m = compStand.get(cd.id);
     if (!dun && !mine && d < 150 && !m && !awayId(cd.id)) { const g = compMesh(cd), x = T.x + cd.at[0], z = T.z + cd.at[1]; g.position.set(x, H(x, z), z); g.rotation.y = Math.atan2(-cd.at[0], -cd.at[1]); scene.add(g); compStand.set(cd.id, g); }
-    else if (m && (mine || d > 190 || dun || awayId(cd.id))) { scene.remove(m); compStand.delete(cd.id); }
+    else if (m && (mine || d > 190 || dun || awayId(cd.id))) { drop(m); compStand.delete(cd.id); }
     else if (m) { M.animate(m, dt, { speed: 0 }); } }
   // make sure a recruited companion and a tamed pet walk with you
   if (S.comp && !allies.some(a => a.kind === 'companion')) spawnCompanion();
@@ -273,14 +287,14 @@ function hurtAlly(a, n) { if (a.down > 0) return; n *= allyHurtK(); a.hp -= n; a
 function tryTame(e) { // a beaten beast, no stronger than you, can be won over by a skilled hunter
   const ch = clamp(15 + SV('hunt') * 0.6 + A('prs') * 0.2 + (C().lvl - e.L) * 3 - (e.def.wild ? 0 : 15), 5, 90);
   if (Math.random() * 100 >= ch) { e.hostile = true; e.state = 'chase'; train('hunt', 1); return msg(`The ${e.def.name} snaps at your hand. (${Math.round(ch)}% chance)`); }
-  if (S.pet) { const old = allies.find(a => a.kind === 'pet'); if (old) { scene.remove(old.mesh); allies.splice(allies.indexOf(old), 1); } msg(`You let ${S.pet.name} go back to the wild.`); }
+  if (S.pet) { const old = allies.find(a => a.kind === 'pet'); if (old) { drop(old.mesh); allies.splice(allies.indexOf(old), 1); } msg(`You let ${S.pet.name} go back to the wild.`); }
   S.pet = { key: e.key, name: `your ${e.def.name.toLowerCase()}` }; removeEnemy(e); spawnPet(); train('hunt', 6); msg(`The ${e.def.name} lowers its head. It is yours now and will fight at your side.`, 'gold'); sfx('level');
 }
 const tameable = e => !e.dead && e.def.beast && !e.def.boss && !e.elder && !e.quarry && !e.qid && !e.tame && e.hp < e.mhp * 0.3 && e.L <= C().lvl + 2 && SV('hunt') >= 20;
 function compTalk(a) { SND.voice('greet', { id: a.cdef?.id, gender: a.cdef?.gender ?? 'm', race: a.cdef?.race }, a.mesh?.position);
   const isPet = a.kind === 'pet';
-  if (isPet) return dialog(a.name, `Hurt ${Math.round(a.hp)}/${a.mhp}. It watches you, waiting.`, [[a.wait ? 'Come.' : 'Stay here.', () => { a.wait = !a.wait; }], ['Go free.', () => { scene.remove(a.mesh); allies.splice(allies.indexOf(a), 1); msg(`You let ${S.pet.name} go.`); S.pet = null; }], ['Never mind.', null]]);
-  const c2 = a.cdef; dialog(c2.name, `${a.wait ? 'Waiting where you left me.' : 'Lead on.'} (${STYLE[c2.style].label}; ${c2.weapon}; health ${Math.round(a.hp)}/${a.mhp})`, [...famOpts({ id: 'comp:' + c2.id, name: c2.name, race: c2.race, gender: c2.gender || 'm', town: c2.town, comp: true }, () => compTalk(a)), [a.wait ? 'Follow me.' : 'Wait here.', () => { a.wait = !a.wait; msg(a.wait ? `${a.name} will wait here.` : `${a.name} follows you.`); }], ['We part ways for now.', () => { scene.remove(a.mesh); allies.splice(allies.indexOf(a), 1); S.comp = null; msg(`${a.name} heads home to ${TW.TOWNS[c2.town].name}. You can ask again there.`); }], ['Never mind.', null]]);
+  if (isPet) return dialog(a.name, `Hurt ${Math.round(a.hp)}/${a.mhp}. It watches you, waiting.`, [[a.wait ? 'Come.' : 'Stay here.', () => { a.wait = !a.wait; }], ['Go free.', () => { drop(a.mesh); allies.splice(allies.indexOf(a), 1); msg(`You let ${S.pet.name} go.`); S.pet = null; }], ['Never mind.', null]]);
+  const c2 = a.cdef; dialog(c2.name, `${a.wait ? 'Waiting where you left me.' : 'Lead on.'} (${STYLE[c2.style].label}; ${c2.weapon}; health ${Math.round(a.hp)}/${a.mhp})`, [...famOpts({ id: 'comp:' + c2.id, name: c2.name, race: c2.race, gender: c2.gender || 'm', town: c2.town, comp: true }, () => compTalk(a)), [a.wait ? 'Follow me.' : 'Wait here.', () => { a.wait = !a.wait; msg(a.wait ? `${a.name} will wait here.` : `${a.name} follows you.`); }], ['We part ways for now.', () => { drop(a.mesh); allies.splice(allies.indexOf(a), 1); S.comp = null; msg(`${a.name} heads home to ${TW.TOWNS[c2.town].name}. You can ask again there.`); }], ['Never mind.', null]]);
 }
 function compRecruitTalk(cd) { SND.voice('greet', { id: cd.id, gender: cd.gender ?? 'm', race: cd.race }, compStand.get(cd.id)?.position);
   if (cd.align && (playerPath() !== cd.align || (cd.align === 'light' && mark('dark', 3)))) return dialog(cd.name, cd.refuse, [['Farewell.', null]]);
@@ -644,7 +658,7 @@ function followOpts(n) { const d = n.def, out = []; if (!C() || isFollower(d.id)
   if (bandRank() >= 0 && darkRen() >= FOLLOW_NEED && !mark('light', 3)) out.push([`[Fear] ${d.name.split(',')[0]}, you ride with me now.`, () => { if (Math.random() * 900 < darkRen() + 150) { retList().push({ id: d.id, name: d.name.split(',')[0], race: d.race, gender: TW.npcGender(d), town: t, mode: 'fear', day: famToday() }); addRep(t, -4); dialog(d.name, '...As you say. Just do not hurt anyone here.', [['Walk.', null]]); } else dialog(d.name, 'You will have to kill me first. And everyone here will see it.', [['Another day, then.', null]]); }]);
   if (lightRen() >= FOLLOW_NEED && repOf(t) >= 50 && !mark('dark', 3)) out.push([`[Admire] Will you stand with me, ${d.name.split(',')[0]}?`, () => { if (Math.random() * 900 < lightRen() + 150) { retList().push({ id: d.id, name: d.name.split(',')[0], race: d.race, gender: TW.npcGender(d), town: t, mode: 'admire', day: famToday() }); dialog(d.name, 'I have heard what you have done for the lands. It would be an honour.', [['Then come.', null]]); } else dialog(d.name, 'I am needed here. But thank you for asking.', [['I understand.', null]]); }]);
   return out; }
-function retFree(r, why) { const L = retList(); L.splice(L.indexOf(r), 1); const a = allies.find(x => x.ret === r.id); if (a) { scene.remove(a.mesh); allies.splice(allies.indexOf(a), 1); } if (why) msg(why); }
+function retFree(r, why) { const L = retList(); L.splice(L.indexOf(r), 1); const a = allies.find(x => x.ret === r.id); if (a) { drop(a.mesh); allies.splice(allies.indexOf(a), 1); } if (why) msg(why); }
 function followerTalk(a) { const r = retList().find(x => x.id === a.ret); if (!r) return; SND.voice('greet', { id: r.id, gender: r.gender, race: r.race }, a.mesh.position);
   dialog(r.name, r.mode === 'fear' ? ['I am still here. Where else would I go?', 'Say the word.', 'I do what I am told.'][famToday() % 3] : ['Wherever you lead.', 'It is good to be useful.', 'Lead on. I am with you.'][famToday() % 3],
     [[a.wait ? 'Follow me.' : 'Wait here.', () => { a.wait = !a.wait; }], ['Go home. You are free of me.', () => retFree(r, `${r.name} heads home to ${TW.TOWNS[r.town]?.name || 'their town'}.`)], ['Never mind.', null]]); }
@@ -682,7 +696,7 @@ const RIVAL = { light: { id: 'seraphine', at: 'harrowmere', off: [0, -60], lette
   dark: { id: 'vorn', at: 'wolfshead', off: [0, -50], letter: 'So they crowned you. The good folk of Aurenth always need someone to kneel to. Before they make you an emperor, come and see what the other half of you looks like. I am outside Wolfshead Hollow.\n\n- Vorn Hollowmark' } };
 const rivalOf = () => { const p = S.dark ? 'dark' : S.crown ? 'light' : null; return p && RIVAL[p === 'dark' ? 'light' : 'dark']; };
 function rivalUpdate() { const R = rivalOf(); if (!R || S.rivalBeaten) return; const cd = compDef(R.id), T = TW.TOWNS[R.at]; if (!cd || !T) return;
-  if (S.comp?.id === R.id) { const a = allies.find(x => x.kind === 'companion'); if (a) { scene.remove(a.mesh); allies.splice(allies.indexOf(a), 1); } S.comp = null; msg(`${cd.name} leaves your side. You have chosen a road they will not walk.`); }
+  if (S.comp?.id === R.id) { const a = allies.find(x => x.kind === 'companion'); if (a) { drop(a.mesh); allies.splice(allies.indexOf(a), 1); } S.comp = null; msg(`${cd.name} leaves your side. You have chosen a road they will not walk.`); }
   if (!S.rivalNote) { S.rivalNote = 1; dialog('A letter, sealed in ' + (R.id === 'vorn' ? 'black wax' : 'white wax'), R.letter, [['Then we will meet.', () => { S.tracked = 'rival'; }]]); }
   if (dun) return; const x = T.x + R.off[0], z = T.z + R.off[1], d = Math.hypot(x - P.pos.x, z - P.pos.z);
   if (d < 90 && !enemies.some(e => e.rival && !e.dead)) { const e = spawn(R.id === 'vorn' ? 'marauder' : 'watchman', x, z, null); e.watch = null; e.rival = R.id; e.hostile = true; e.state = 'chase'; e.respawnT = 1e9; e.angry = true; nameFoe(e, cd.name, 7); e.def = { ...e.def, boss: true };
@@ -767,7 +781,7 @@ let famRebuild = true, famM = [];
 function updateFamily(dt) { const F = S.fam; if (!F || !C()) return;
   if (F.hope != null && famToday() >= F.hope) { F.hope = null; if (F.spouses.length) famAddKid('born'); }
   const T = F.home && TW.TOWNS[F.home]; const want = T && F.kids.length && !dun && Math.hypot(T.x - P.pos.x, T.z - P.pos.z) < 160;
-  if (!want || famRebuild) { for (const k of famM) scene.remove(k.mesh); famM = []; if (!want) return; }
+  if (!want || famRebuild) { for (const k of famM) drop(k.mesh); famM = []; if (!want) return; }
   if (!famM.length) { famRebuild = false; F.kids.forEach((k, i) => { if (awayId(k.id)) return; const m = M.buildRace(k.race, { ...M.personLook(k.id, k.race, k.gender), child: true, beard: 0 }); m.scale.multiplyScalar(0.62); const a = i * 1.4 + 0.5, x = T.x + Math.cos(a) * 9, z = T.z + Math.sin(a) * 9; m.position.set(x, H(x, z), z); scene.add(m); famM.push({ mesh: m, kid: k, a, t: Math.random() * 6 }); }); }
   for (const f of famM) { f.t += dt; const a = f.a + Math.sin(f.t * 0.2) * 0.6, x = T.x + Math.cos(a) * 9, z = T.z + Math.sin(a) * 9; f.mesh.position.set(x, H(x, z), z); f.mesh.rotation.y = a + Math.PI / 2 * Math.sign(Math.cos(f.t * 0.2)); M.animate(f.mesh, dt, { speed: 0.35 }); }
 }
@@ -809,7 +823,7 @@ function updateGuards(dt) {
 let watchT2 = 0;
 function guardTalk(g) { if (g.car) return dialog('Caravan guard', `I guard ${g.car.name}. Want to trade? Talk to the boss, not me.`, [['Farewell.', null]]); dialog(g.kind === 'patrol' ? 'Road Warden' : `${TW.TOWNS[g.town].name} Guard`, GUARD_LINES[Math.floor(Math.random() * GUARD_LINES.length)], [['Farewell.', null]]); }
 function guardsTurn(t) { // resisting arrest: the guards nearby draw on you
-  let n = 0; for (const g of GUARDS) if (g.mesh && g.pos.distanceTo(P.pos) < 60) { const e = spawn('watchman', g.pos.x, g.pos.z, null); e.watch = t; e.hostile = true; e.state = 'chase'; e.respawnT = 1e9; scene.remove(g.mesh); g.mesh = null; g.gone = S.days + 1; n++; }
+  let n = 0; for (const g of GUARDS) if (g.mesh && g.pos.distanceTo(P.pos) < 60) { const e = spawn('watchman', g.pos.x, g.pos.z, null); e.watch = t; e.hostile = true; e.state = 'chase'; e.respawnT = 1e9; drop(g.mesh); g.mesh = null; g.gone = S.days + 1; n++; }
   return n; }
 function frisk() { const hot = S.gear.filter(g => isHot(g) && !isWorn(g.id)); if (!hot.length) return; const p = Math.max(0.05, 1 - SV('lock') / 110), took = hot.filter(() => Math.random() < p); for (const g of took) S.gear.splice(S.gear.indexOf(g), 1); train('lock', hot.length - took.length);
   msg(took.length ? `The watch searches you and takes ${took.length} stolen thing${took.length > 1 ? 's' : ''}${took.length < hot.length ? `, but misses ${hot.length - took.length}` : ''}.` : `The watch searches you and finds nothing. Your stolen goods stay hidden. (Thievery)`, took.length ? '' : 'gold'); }
@@ -826,7 +840,7 @@ const ARENA_FOES = [['fenwolf', 'bandit'], ['bandit', 'banditarcher', 'boar'], [
 let arenaMaster = null;
 function updateArenaWorld() { if (!C()) return; const T = TW.TOWNS[ARENA_TOWN], x = T.x + ARENA_AT[0], z = T.z + ARENA_AT[1], d = Math.hypot(x - P.pos.x, z - P.pos.z);
   if (!dun && d < 150 && !arenaMaster) { arenaMaster = M.RACES.anubari.build(); arenaMaster.position.set(x, H(x, z), z); arenaMaster.rotation.y = Math.atan2(-ARENA_AT[0], -ARENA_AT[1]); scene.add(arenaMaster); arenaMaster.userData.pos = arenaMaster.position; }
-  else if (arenaMaster && (d > 190 || dun)) { scene.remove(arenaMaster); arenaMaster = null; } }
+  else if (arenaMaster && (d > 190 || dun)) { drop(arenaMaster); arenaMaster = null; } }
 function arenaTalk() { const A0 = (S.arena ??= { rank: 0, wins: 0 }), r = Math.min(A0.rank, ARENA_RANKS.length - 1), top = A0.rank >= ARENA_RANKS.length;
   dialog('Seti, Master of the Bloodsand', `${A0.wins ? `You fight as ${top ? 'the Undying' : 'a ' + ARENA_RANKS[Math.max(0, A0.rank - 1)]}. ${A0.wins} wins.` : 'The crowd wants blood. Yours or theirs, it pays the same.'} ${top ? 'You have beaten every rank. The crowd will still pay to watch you fight.' : `Next bout: for the rank of ${ARENA_RANKS[r]}.`}`,
     [[top ? 'Give me a fight.' : `Fight for ${ARENA_RANKS[r]}.`, () => enterArena()], ['Not today.', null]]); }
@@ -1611,12 +1625,11 @@ function shopStock(key) {
     else if (kind === 'goods') for (const k of ['pelt', 'wood', 'silk', 'soul']) out.push({ t: 'mat', k, name: IT.MATS[k].name, v: IT.MATS[k].value * 2 });
     if (kind === 'ingots') for (const o of [IT.ORES[0], IT.ORES[1], IT.ORES[Math.min(IT.ORES.length - 1, top + 1)]]) out.push({ t: 'mat', k: o.key, name: o.name, v: IT.MATS[o.key].value * 2, n: 2 });
     if (kind === 'goods') { const gk = IT.randomGemKey(Math.max(1, L - 8), r); out.push({ t: 'mat', k: gk, name: IT.gemName(gk), v: IT.MATS[gk].value * 2 }); }
-    if (kind === 'jewels') { const r3 = rng(Math.floor(elapsedDays() / 3) * 977 + key.length * 31 + key.charCodeAt(0)); for (let q = 0; q < 5; q++) { const gk = IT.regionGemKey(sh.region || hereRegion(), Math.max(1, L - 4 + q * 2), r3); out.push({ t: 'mat', k: gk, name: IT.gemName(gk) + ' (the jeweler)', v: Math.round(IT.MATS[gk].value * 1.8) }); } out.push({ t: 'mat', k: 'geode', name: 'Uncut geode', v: 70 }, { t: 'mat', k: 'gemdust', name: 'Gem dust', v: 5, n: 10 }); }
+    if (kind === 'jewels') { for (const a of ['ring', 'ring', 'amulet', 'cape']) out.push({ t: 'gear', g: IT.makeAccessory(a, tierPick(), r) }); const r3 = rng(Math.floor(elapsedDays() / 3) * 977 + key.length * 31 + key.charCodeAt(0)); for (let q = 0; q < 5; q++) { const gk = IT.regionGemKey(sh.region || hereRegion(), Math.max(1, L - 4 + q * 2), r3); out.push({ t: 'mat', k: gk, name: IT.gemName(gk) + ' (the jeweler)', v: Math.round(IT.MATS[gk].value * 1.8) }); } out.push({ t: 'mat', k: 'geode', name: 'Uncut geode', v: 70 }, { t: 'mat', k: 'gemdust', name: 'Gem dust', v: 5, n: 10 }); }
     else if (kind === 'ingredients') for (const k of sh.plants || AL.PLANTS.filter(k => !foreignMat(k, sh.region || hereRegion()))) { if (r() < 0.75) out.push({ t: 'mat', k, name: ingName(k), v: AL.INGREDIENTS[k].value * 2, n: 2 + Math.floor(r() * 4) }); }
     else if (kind === 'weapons') { for (const b of sh.bases || ['sword', 'mace', 'axe', 'spear', 'dagger', 'staff', 'bow']) out.push({ t: 'gear', g: IT.makeGear('weapon', b, tierPick(), 0, null, r() < 0.3 ? IT.rollAffix(top, r, IT.AFFIXES.filter(a => a[0] === 'skill')) : null) });
       if (kind === 'weapons') for (const t of trs) for (const ak of IT.armsOf(t)) if (!sh.bases || sh.bases.includes(ak.fam)) out.push({ t: 'gear', g: IT.makeGear('weapon', ak.fam, tierPick(), 0, null, null, { kind: ak.key }) }); }
     else if (kind === 'heavy' || kind === 'light') for (const pc of IT.ARMOR_PIECES) { out.push({ t: 'gear', g: IT.makeGear(pc, kind, tierPick(), 0, null, r() < 0.35 ? IT.rollAffix(top, r) : null) }); out.push({ t: 'gear', g: IT.makeGear(pc, kind, tierPick(), 0, null, null, { style: trd }) }); }
-    else if (kind === 'jewels') for (const a of ['ring', 'ring', 'amulet', 'cape']) out.push({ t: 'gear', g: IT.makeAccessory(a, tierPick(), r) });
   }
   // now and then a shop has a few things brought in from another land (a caravan always carries its own land's goods)
   const here = hereRegion();
@@ -2486,7 +2499,7 @@ const runes = [], runeCol = { fire: 0xff6a20, bind: 0x60ffb0, storm: 0x9fc8ff };
 function layRune(kind, pw) {
   godProgress(null, 'rune');
   const at = P.pos.clone().addScaledVector(fwdV(), 3); at.y = H(at.x, at.z) + 0.05;
-  if (runes.length >= 3) { const o = runes.shift(); scene.remove(o.mesh); }
+  if (runes.length >= 3) { const o = runes.shift(); drop(o.mesh); }
   const m = new THREE.Group(), mt = new THREE.MeshBasicMaterial({ color: runeCol[kind], transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.05, 40), mt); ring.rotation.x = -Math.PI / 2; m.add(ring);
   for (let i = 0; i < 3; i++) { const b = new THREE.Mesh(new THREE.PlaneGeometry(0.08, 1.5), mt); b.rotation.set(-Math.PI / 2, 0, i * Math.PI / 3); m.add(b); }
@@ -2501,7 +2514,7 @@ function updateRunes(dt) {
       else if (r.kind === 'bind') { burst(at, 0x60ffb0, 3); for (const e of near) { e.stun = Math.max(e.stun || 0, 2.5 + 2.5 * r.pw); e.slow = 8; } }
       else { for (const e of near) { beam(at, e.mesh.position.clone().setY(e.mesh.position.y + e.cy), 0xbfe0ff); hitEnemy(e, 24 * r.pw, 'shock', 'spell'); } }
       train('rune', 1.5); r.zaps--; r.cd = 1.2; }
-    if (r.zaps <= 0 || r.t <= 0) { scene.remove(r.mesh); runes.splice(i, 1); } }
+    if (r.zaps <= 0 || r.t <= 0) { drop(r.mesh); runes.splice(i, 1); } }
 }
 const allyMat = { wolf: new THREE.MeshStandardMaterial({ color: 0x80c0ff, emissive: 0x3060ff, emissiveIntensity: 0.8, transparent: true, opacity: 0.75 }), raised: new THREE.MeshStandardMaterial({ color: 0x6a8a6a, emissive: 0x30ff60, emissiveIntensity: 0.35 }) };
 function summonAlly(kind, pw) {
@@ -3130,7 +3143,7 @@ function updateShots(dt) {
     if (b.enemy) { tmp.copy(P.pos); tmp.y += 1; if (tmp.distanceTo(b.m.position) < 0.9) { hurtPlayer(b.dmg, b.dtype, b.enemy, 'ranged'); if (b.slow) P.slow = b.slow; if (b.poison && !D.fx.poisonRes) { P.poison = b.poison; P.poisonT = 4; } hit = true; } }
     if (hit) { if (!b.arrow && !b.rock) burst(b.m.position, b.color, 2); scene.remove(b.m); shots.splice(i, 1); }
   }
-  for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i]; f.t += dt * 3; if (!f.line) f.m.scale.setScalar(1 + f.t * f.size * 3); f.m.material.opacity = 0.9 * (1 - f.t); if (f.t >= 1) { scene.remove(f.m); f.m.geometry.dispose(); fx.splice(i, 1); } }
+  for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i]; f.t += dt * 3; if (!f.line) f.m.scale.setScalar(1 + f.t * f.size * 3); f.m.material.opacity = 0.9 * (1 - f.t); if (f.t >= 1) { scene.remove(f.m); if (!f.keepGeo) f.m.geometry.dispose(); f.m.material.dispose(); fx.splice(i, 1); } }
 }
 function updateCamera(moveF, dt) {
   const bob = P.ground ? Math.sin(elapsed * 9) * 0.04 * moveF : 0, eyeH = P.crouch ? 1.15 : 1.65;
@@ -3145,6 +3158,9 @@ function updateCamera(moveF, dt) {
 function nearestUse() {
   const f = fwdV(), near = (p, d) => { const v = tmp.copy(p).sub(P.pos); v.y = 0; const l = v.length(); return l < d && (l < 1.2 || v.normalize().dot(f) > 0.2); };
   { const cu = curioUse(near); if (cu) return cu; }
+  // quest items first, so a body, a plant or a companion standing by never hides them
+  for (const q of TW.QUESTS) { if (q.kind !== 'fetch' || q.id === 'tablet' || S.tq[q.id]?.state !== 'active') continue; const it = fetchItem(q); if (it && near(it.position, 2.8)) return { t: `Take ${q.item}`, f: () => { scene.remove(it); fetchItems.delete(q.id); S.tq[q.id].state = 'ready'; msg(`You take ${q.item}. Return to ${TW.npcName(q.giver)}.`, 'gold'); sfx('pick'); } }; }
+  const tb = WD.fetch.tablet; if (tb.mesh.visible && S.tq.tablet?.state === 'active' && near(tb.pos, 2.6)) return { t: 'Take the Tablet of the Deluge', f: () => { tb.mesh.visible = tb.glow.visible = false; S.tq.tablet.state = 'ready'; msg('You lift the clay tablet. Return it to Ishme in Karum Sahr.', 'gold'); sfx('pick'); } };
   for (const c of corpses) if (!c.done && near(c.pos, 2.8)) { if (P.crouch && c.e.silentKO && !c.hidden) return { t: `Hide the ${c.e.def.name}\u2019s body (Assassination)`, f: () => hideBody(c) }; if (hasLoot(c)) return { t: `Search the ${c.e.def.name}${c.loot.rank >= 0 ? ` (${IT.RANKS[c.loot.rank].name.toLowerCase()} loot)` : ''}`, f: () => lootCorpse(c) }; if (c.beast && !c.harvested) return { t: `Harvest the ${c.e.def.name} (Hunting)`, f: () => harvest(c) }; }
   for (const f of famM) if (near(f.mesh.position, 2.2)) return { t: `Talk to ${f.kid.name}`, f: () => kidTalk(f) };
   for (const c of CARAVANS) if (c.mesh && near(c.pos, 3)) return { t: `Trade with ${c.name} (caravan from ${RG.REGIONS.find(r => r.key === c.region)?.name})`, f: () => caravanTalk(c) };
@@ -3154,8 +3170,6 @@ function nearestUse() {
   if (!dun) { for (const [id, m] of compStand) if (near(m.position, 3)) { const cd = compDef(id); return { t: `Talk to ${cd.name}`, f: () => compRecruitTalk(cd) }; } if (arenaMaster && near(arenaMaster.position, 3)) return { t: 'Talk to Seti, Master of the Bloodsand Arena', f: arenaTalk }; }
   let bp = null, bd = 2.4; for (const sp of WD.plants.spots) if (sp.shown && (!AL.INGREDIENTS[sp.k].night || rig.dayF < 0.35)) { const v = tmp.copy(sp.pos).sub(P.pos); v.y = 0; const l = v.length(); if (l < bd && (l < 1.2 || v.normalize().dot(f) > 0.2)) { bd = l; bp = sp; } }
   if (bp) return { t: `Harvest ${ingName(bp.k)}`, f: () => harvestPlant(bp) };
-  for (const q of TW.QUESTS) { if (q.kind !== 'fetch' || q.id === 'tablet' || S.tq[q.id]?.state !== 'active') continue; const it = fetchItem(q); if (it && near(it.position, 2.8)) return { t: `Take ${q.item}`, f: () => { scene.remove(it); fetchItems.delete(q.id); S.tq[q.id].state = 'ready'; msg(`You take ${q.item}. Return to ${TW.npcName(q.giver)}.`, 'gold'); sfx('pick'); } }; }
-  const tb = WD.fetch.tablet; if (tb.mesh.visible && S.tq.tablet?.state === 'active' && near(tb.pos, 2.6)) return { t: 'Take the Tablet of the Deluge', f: () => { tb.mesh.visible = tb.glow.visible = false; S.tq.tablet.state = 'ready'; msg('You lift the clay tablet. Return it to Ishme in Karum Sahr.', 'gold'); sfx('pick'); } };
   if (dun) { if (near(dun.exit, 3)) return { t: `Leave ${dun.d.name}`, f: exitDungeon }; if (dun.bld) { if (dun.resident && near(dun.resident.mesh.position, 3)) return { t: dun.resident.asleep ? `Wake ${dun.resident.n.name.split(',')[0]}` : `Talk to ${dun.resident.n.name}`, f: () => { if (dun.resident.asleep) { dun.resident.asleep = false; dun.watch = 'awake'; dun.resident.mesh.rotation.set(0, -Math.PI / 2, 0); dun.resident.mesh.position.copy(dun.B.standAt); } talk(dun.resident.n); } };
       for (const c of dun.B.chests) if (!c.open && near(c.pos, 2.6)) { const own = dun.bld.shop ? 'the shop\'s stock chest' : dun.bld.owner ? 'the household chest' : 'a chest'; return { t: c.lock ? `Pick the ${LOCKS[c.lock].name} lock on ${own} (${lockChance(c.lock)}%)${dun.watch ? ' \u2014 watched!' : ''}` : `Open ${own}${dun.bld.owner ? ' (steal)' : ''}`, f: () => openHouseChest(c) }; } return null; }
     for (const c of dun.B.chests) if (!c.open && near(c.pos, 2.6)) return { t: c.lock ? `Pick the ${LOCKS[c.lock].name} lock on the ${c.big ? 'great chest' : 'chest'} (${lockChance(c.lock)}%)` : c.big ? 'Open the great chest' : 'Open the chest', f: () => openDungeonChest(c) }; }
@@ -3650,6 +3664,33 @@ function cullFar() {
   }
 }
 function regrow() { for (const [i, t] of Object.entries(S.picked)) if (S.days + S.hour / 24 - t >= 2) { delete S.picked[i]; const sp = WD.plants.spots.find(s => s.id === i); if (sp) WD.plants.setShown(sp, true); } }
+// ---------- lamplight ----------
+// Every lamp, fire and glowing creature is a glow source. The nearest twelve paint warm pools on the ground (a few
+// uniforms in the ground shader); the nearest few also get one of the four real lights, which dungeons use for torches.
+// Lanterns are lit from dusk to dawn; fires burn always but show most at night. (Lighting after The Hollow Crown II.)
+const GL_CAND = [], glowLitK = () => clamp((0.45 - (rig.dayF ?? 1)) / 0.3, 0, 1);
+let glowPick = 0, glowSel = [];
+function glowCandidates() {
+  GL_CAND.length = 0; const px = P.pos.x, pz = P.pos.z, take = (g, f = 1) => { const d = Math.hypot(g.x - px, g.z - pz); if (d < 110 && g.k > 0) GL_CAND.push({ g, d, f }); };
+  for (const g of W.GLOWS) take(g);
+  for (const o of WD.places.live.values()) for (const g of o.glows || []) take(g);
+  for (const e of enemies) if (e.glow && !e.dead && e.mesh.visible) { const p = e.mesh.position; take({ x: p.x, y: p.y + e.cy, z: p.z, c: e.glow.c, r: e.glow.r, k: e.glow.k, mob: e }); }
+  GL_CAND.sort((a, b) => a.d - b.d); return GL_CAND;
+}
+function updateGlow(dt) {
+  const night = glowLitK(); W.LAMP_GLASS.emissiveIntensity = 0.25 + night * 5.5;
+  const U = E.GLOW, n = E.GLOW_N;
+  if (dun) { for (let i = 0; i < n; i++) U.p.value[i].set(0, -1e5, 0, 1); for (const L of torchLights) { L.distance = 26; L.decay = 1.6; } return; }
+  if ((glowPick -= dt) <= 0) { glowPick = 0.25; glowSel = glowCandidates().slice(0, n); }
+  for (const s of glowSel) if (s.g.mob) { const e = s.g.mob; if (e.dead || !e.mesh.visible) s.g.k = 0; else { const p = e.mesh.position; s.g.x = p.x; s.g.y = p.y + e.cy; s.g.z = p.z; } }
+  for (let i = 0; i < n; i++) { const s = glowSel[i]; if (!s) { U.p.value[i].set(0, -1e5, 0, 1); continue; } const g = s.g;
+    const fl = g.fire ? 0.85 + Math.sin(elapsed * 13 + g.x) * 0.1 + Math.sin(elapsed * 7.3 + g.z) * 0.07 : 1, k = g.k * fl * (g.mob ? 0.35 + night * 0.65 : g.fire ? 0.25 + night * 0.75 : night);
+    U.p.value[i].set(g.x, g.y, g.z, g.r); U.c.value[i].set(g.c[0] * k, g.c[1] * k, g.c[2] * k); }
+  // the real lights: the nearest four sources within 45 m (outside dungeons only)
+  for (let i = 0; i < torchLights.length; i++) { const L = torchLights[i], s = glowSel[i]; if (!s || s.d > 45) { L.intensity = 0; continue; } const g = s.g;
+    const fl = g.fire ? 0.85 + Math.sin(elapsed * 13 + g.x) * 0.1 : 1, k = g.k * fl * (g.mob ? 0.35 + night * 0.65 : g.fire ? 0.3 + night * 0.7 : night);
+    L.position.set(g.x, g.y + 0.3, g.z); L.color.setRGB(g.c[0], g.c[1], g.c[2]); L.distance = g.r * 2; L.decay = 1.8; L.intensity = 9 * k * clamp(1.3 - s.d / 45, 0, 1); }
+}
 function updateWorld(dt) {
   curioUpdate(dt);
   updateMarks(dt); updateCompanionsWorld(dt); updateWatch(dt); updateGuards(dt); updateNameTags(dt); updateFamily(dt); updateSiege(dt); outlawUpdate(); updateArenaWorld(); updateArena();
@@ -3663,9 +3704,11 @@ function updateWorld(dt) {
   water.position.x = Math.round(P.pos.x / 48) * 48; water.position.z = Math.round(P.pos.z / 48) * 48; seabed.position.x = water.position.x; seabed.position.z = water.position.z;
   envClock -= dt; if (envClock <= 0 && !dun) { envClock = 8; envTex = rig.updateEnv(); scene.environment = envTex; water.material.envMap = envTex; }
   WD.stream.update(P.pos.x, P.pos.z, TOUCH ? 4 : 6);
-  poiT -= dt; if (poiT <= 0) { poiT = 0.5; if (!dun) { WD.places.update(P.pos.x, P.pos.z); WD.updateTowns(P.pos.x, P.pos.z); } updatePOIs(); cullFar(); }
+  poiT -= dt; if (poiT <= 0) { poiT = 0.5; if (!dun) { WD.places.update(P.pos.x, P.pos.z); WD.updateTowns(P.pos.x, P.pos.z); WD.rests?.update(P.pos.x, P.pos.z); } updatePOIs(); cullFar(); }
   for (const o of WD.places.live.values()) { if (o.flame) o.flame.scale.y = 1 + Math.sin(elapsed * 11 + o.p.x) * 0.15; if (o.orb) o.orb.rotation.y += dt; }
   for (const T of WD.townPlans) if (T.flame) T.flame.scale.y = 1 + Math.sin(elapsed * 10 + T.T.x) * 0.15;
+  for (let i = 0; i < W.FLAMES.length; i++) W.FLAMES[i].scale.y = 1 + Math.sin(elapsed * 10.5 + i * 1.7) * 0.15;
+  updateGlow(dt);
   water.material.normalMap.offset.set(elapsed * 0.01, elapsed * 0.006);
   if (Math.hypot(P.pos.x - lastGrass.x, P.pos.z - lastGrass.y) > 6) { lastGrass.set(P.pos.x, P.pos.z); grass.place(P.pos.x, P.pos.z, TOUCH ? 30 : 42, H, grassOk, TOUCH ? 0.8 : 0.6, grassTint); }
   grass.tick(elapsed);
@@ -3677,7 +3720,7 @@ function updateWorld(dt) {
     if (q.places.every(pk => st.v.includes(pk))) { st.state = 'ready'; msg(`${q.title}: return to ${TW.npcName(q.giver)}.`, 'gold'); } }
     if (!dun) { const rk = RG.regionKeyAt(P.pos.x, P.pos.z); if (rk !== lastRegion) { if (lastRegion) { const R = RG.REGIONS.find(r => r.key === rk); msg(`${R.name}. ${R.blurb}`, 'gold'); } lastRegion = rk; } }
     for (const T of Object.values(TW.TOWNS)) { const inside = Math.hypot(P.pos.x - T.x, P.pos.z - T.z) < (T.size ? 45 : 32); if (inside && lastTown !== T.name) { lastTown = T.name; msg(`${T.name}. ${T.blurb}`); } else if (!inside && lastTown === T.name) lastTown = null; } }
-  for (const m of WD.ringMarks) { const lit = !!S.found['pl:god_' + m.god.key]; m.orb.rotation.y += dt * (lit ? 1 : 0.2); const om = m.orb.material; om.color.copy(lit ? m.col : m.dim); if (m.em) om.emissive.copy(lit ? m.em : m.dim); if (om.emissiveIntensity !== undefined) om.emissiveIntensity = lit ? m.base * (1 + Math.sin(elapsed * 2 + m.god.key.length) * 0.15) : 0.05; m.glow.intensity = lit ? 2.2 : 0; m.orb.scale.setScalar(lit ? 1 : 0.7); }
+  for (const m of WD.ringMarks) { const lit = !!S.found['pl:god_' + m.god.key]; m.orb.rotation.y += dt * (lit ? 1 : 0.2); const om = m.orb.material; om.color.copy(lit ? m.col : m.dim); if (m.em) om.emissive.copy(lit ? m.em : m.dim); if (om.emissiveIntensity !== undefined) om.emissiveIntensity = lit ? m.base * (1 + Math.sin(elapsed * 2 + m.god.key.length) * 0.15) : 0.05; m.glow.intensity = lit ? 2.2 : 0; if (m.glow.g) m.glow.g.k = lit ? 1.1 : 0; m.orb.scale.setScalar(lit ? 1 : 0.7); }
   for (const s of WD.shrines) { s.orb.rotation.y += dt; const q = S.gq[s.god.key]; s.orb.scale.setScalar(q?.state === 'done' ? 1.3 + Math.sin(elapsed * 4) * 0.2 : q?.state === 'blessed' ? 1.2 : 0.8); }
   { const night = isNight(); for (const n of WD.npcs) { const home = n.house === undefined ? (n.house = homeOf(n.id) ?? null) : n.house; const away = (!!home && night) || awayId(n.id); if (away !== !!n.atHome) { n.atHome = away; n.mesh.visible = !away; } } }
   for (const n of WD.npcs) { if (!n.mesh.visible) continue; const d = n.mesh.position.distanceTo(P.pos);

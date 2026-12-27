@@ -140,18 +140,24 @@ export function mat(kind, color, o = {}) {
 
 // Terrain: the ground colour comes from the vertex colours; the shader lays detailed grass, earth, sand, rock and snow
 // textures over it, chosen by slope and by that colour, each sampled at two scales so no tiling shows, with relief from their normal maps.
+// Warm pools of light on the ground from the nearest lamps, fires and glowing creatures (set each frame by the game).
+// A few uniforms in the ground shader instead of dozens of real lights, so phones stay quick.
+export const GLOW_N = 12;
+export const GLOW = { p: { value: Array.from({ length: GLOW_N }, () => new THREE.Vector4(0, -1e5, 0, 1)) }, c: { value: Array.from({ length: GLOW_N }, () => new THREE.Vector3()) } };
 export function terrainMaterial() {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0, vertexColors: true, envMapIntensity: 0.45 });
   const L = ['grass', 'tdirt', 'trock', 'tsnow', 'sand'].map(k => surface(k));
   m.onBeforeCompile = sh => {
     const names = ['Gr', 'Di', 'Ro', 'Sn', 'Sa'];
     names.forEach((n, i) => { sh.uniforms['c' + n] = { value: L[i].map }; sh.uniforms['n' + n] = { value: L[i].normalMap }; });
+    sh.uniforms.gP = GLOW.p; sh.uniforms.gC = GLOW.c;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec3 vWN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = (modelMatrix * vec4(position, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * normal);');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
 varying vec3 vWP; varying vec3 vWN;
 ${names.map(n => `uniform sampler2D c${n}; uniform sampler2D n${n};`).join('\n')}
 vec4 tW; vec3 tN;
+uniform vec4 gP[12]; uniform vec3 gC[12];
 vec4 two(sampler2D t, vec2 p) { return mix(texture2D(t, p * 0.25), texture2D(t, p * 0.043), 0.35); }
 vec3 twoN(sampler2D t, vec2 p) { return (texture2D(t, p * 0.25).xyz * 2.0 - 1.0) * 0.7 + (texture2D(t, p * 0.043).xyz * 2.0 - 1.0) * 0.3; }`)
       .replace('#include <map_fragment>', `
@@ -173,10 +179,13 @@ vec3 twoN(sampler2D t, vec2 p) { return (texture2D(t, p * 0.25).xyz * 2.0 - 1.0)
   tN = mix(ng, nr, rock);
   float macro = 0.85 + 0.3 * texture2D(cGr, p * 0.007).g;
   diffuseColor.rgb *= tW.rgb * 1.55 * macro; }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+{ vec3 gl = vec3(0.0); for (int i = 0; i < ${GLOW_N}; i++) { vec3 dv = vWP - gP[i].xyz; float k = max(0.0, 1.0 - dot(dv, dv) / (gP[i].w * gP[i].w)); gl += gC[i] * (k * k); }
+  totalEmissiveRadiance += diffuseColor.rgb * gl; }`)
       .replace('#include <normal_fragment_maps>', `
 { vec3 nw = normalize(vWN + vec3(tN.x, 0.0, tN.y) * 0.9); normal = normalize((viewMatrix * vec4(nw, 0.0)).xyz); }`);
   };
-  m.customProgramCacheKey = () => 'terrain-splat-1';
+  m.customProgramCacheKey = () => 'terrain-splat-glow-1';
   return m;
 }
 
@@ -254,7 +263,7 @@ export function makeSkyRig(scene, renderer) {
       rig.dayF = dayF;
       if (dir.y > -0.05) { sun.color.setHSL(0.1, 0.6, lerp(0.62, 0.92, smooth(0, 0.4, dir.y))); sun.intensity = 5.5 * smooth(-0.05, 0.12, dir.y); }
       else { sun.color.set(0xa8c4ff); sun.intensity = 2.6; } // moonlight: bright enough to find your way
-      hemi.intensity = lerp(0.55, 0.6, dayF); hemi.color.setHSL(0.6, 0.45, lerp(0.58, 0.82, dayF));
+      hemi.intensity = lerp(0.55, 1.05, dayF); // brighter fill by day (from The Hollow Crown II) hemi.color.setHSL(0.6, 0.45, lerp(0.58, 0.82, dayF));
       tmp.copy(fogNight).lerp(fogDay, dayF).lerp(fogDusk, dusk * 0.7);
       if (scene.fog) scene.fog.color.copy(tmp);
       clouds.material.color.copy(tmp).lerp(new THREE.Color(0xffffff), dayF * 0.6);

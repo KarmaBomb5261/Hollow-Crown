@@ -134,7 +134,7 @@ const hairMats = new Map();
 function hairMat(base) { const k = 'h' + base.uuid; if (hairMats.has(k)) return hairMats.get(k); const T = strands(); if (!T) return base;
   const m = new THREE.MeshPhysicalMaterial({ color: base.color.clone().multiplyScalar(1.15), map: T.col, normalMap: T.nor, normalScale: new THREE.Vector2(0.7, 0.7), roughness: 0.5, sheen: 0.6, sheenRoughness: 0.4, sheenColor: base.color.clone().lerp(new THREE.Color(0xffffff), 0.35), vertexColors: true, alphaTest: 0.5 });
   // toward the open edge only the strands are drawn, so the hairline and beard line break up into strands
-  m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', 'float sv = texture2D( map, vMapUv ).g;\n  diffuseColor.a = mix( smoothstep( 0.62, 0.92, sv ), 1.0, vColor.a );\n  #include <alphatest_fragment>'); };
+  m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', 'float sv = texture2D( map, vMapUv ).g;\n  #ifdef USE_COLOR_ALPHA\n  diffuseColor.a = mix( smoothstep( 0.62, 0.92, sv ), 1.0, vColor.a );\n  #endif\n  #include <alphatest_fragment>'); };
   m.customProgramCacheKey = () => 'hairfade'; hairMats.set(k, m); return m; }
 // vertex alpha 0 on the open edge of a hair surface, rising to 1 two rings in
 function edgeFade(hg) {
@@ -347,7 +347,7 @@ function add(parent, geo, m, p = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1]) {
   const mesh = new THREE.Mesh(geo, m);
   mesh.position.set(...p); mesh.rotation.set(...r);
   if (typeof s === 'number') mesh.scale.setScalar(s); else mesh.scale.set(...s);
-  mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); return mesh;
+  mesh.castShadow = !mesh.material?.transparent; mesh.receiveShadow = true; parent.add(mesh); return mesh;
 }
 const sph = (r, w = 20, h = 14) => new THREE.SphereGeometry(r, w, h);
 const cap = (r, l) => new THREE.CapsuleGeometry(r, l, 6, 14);
@@ -1086,7 +1086,7 @@ export function house(w = 6, d = 5) {
   // chimney through the back slope, with a cap
   add(g, new THREE.BoxGeometry(0.75, rise + 2.2, 0.75), stone, [w * 0.26, top + (rise + 2.2) / 2 - 0.4, -d * 0.22]);
   add(g, new THREE.BoxGeometry(0.95, 0.14, 0.95), stone, [w * 0.26, top + rise + 1.5, -d * 0.22]);
-  g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  g.traverse(o => { if (o.isMesh) { o.castShadow = !o.material.transparent; o.receiveShadow = true; } });
   return g;
 }
 export function pillar(h = 4, broken = false) {
@@ -1327,7 +1327,7 @@ export function shieldModel(heavy, face, rimM) {
     add(g, new THREE.TorusGeometry(0.3, 0.014, 8, 40), rimM);
     add(g, new THREE.SphereGeometry(0.065, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), rimM, [0, 0, 0.03], [Math.PI / 2, 0, 0]);
     for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; add(g, sph(0.009, 8, 6), rimM, [Math.cos(a) * 0.27, Math.sin(a) * 0.27, 0.012]); } }
-  g.traverse(o => { if (o.isMesh) o.castShadow = true; }); return g;
+  g.traverse(o => { if (o.isMesh) o.castShadow = !o.material.transparent; }); return g;
 }
 export function dagger() { const g = sword(0.32); g.scale.setScalar(0.9); return g; }
 export function fist() { const g = new THREE.Group(); add(g, sph(0.07, 12, 10), mat('skin', 0xd8a888), [0, 0, 0], [0, 0, 0], [1, 0.8, 1.2]); add(g, cyl(0.05, 0.06, 0.3, 10), mat('cloth', 0x5a6e8a), [0, -0.18, 0]); return g; }

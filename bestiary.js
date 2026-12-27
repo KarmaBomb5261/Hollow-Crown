@@ -667,7 +667,7 @@ export function bake(root) {
       const geos = list.map(mesh => { mesh.updateMatrix(); let g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone(); for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g.applyMatrix4(mesh.matrix); });
       const merged = mergeGeometries(geos); if (!merged) continue;
       list.forEach(mesh => grp.remove(mesh));
-      const nm = new THREE.Mesh(merged, m); nm.castShadow = true; nm.receiveShadow = true; grp.add(nm);
+      const nm = new THREE.Mesh(merged, m); nm.castShadow = !m.transparent; nm.receiveShadow = true; grp.add(nm);
     }
   };
   visit(root);
