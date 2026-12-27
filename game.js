@@ -181,13 +181,43 @@ const DF = () => DIFF[S.diff] ?? DIFF.normal;
 // Past level 20 the player's gear, armor and health grow fast, so enemy damage grows with the player's level too (tuned so a fight at level 40, 60, 80 or 100 takes about as many blows each way as at level 20).
 const lvlD = () => Math.max(0, (C()?.lvl ?? 1) - 20), lvlDmgK = () => { const d = lvlD(); return 1 + 0.05 * d + 0.0004 * d * d; }, lvlHpK = () => { const d = lvlD(); return 1 + 0.012 * d + 0.00005 * d * d; };
 function enemyLevel(key) { return IT.ENEMY_LVL[key] + Math.floor((C() ? C().lvl - 1 : 0) * 0.4); }
+// Where shots land on a foe. Skinned people are measured by their bones: their raw geometry is in another scale, and measuring that put the target ten metres up.
+function shotSize(mesh, size) {
+  let top = -Infinity; const v = new THREE.Vector3(); mesh.updateMatrixWorld(true);
+  mesh.traverse(o => { if (o.isSkinnedMesh) for (const b of o.skeleton.bones) top = Math.max(top, v.setFromMatrixPosition(b.matrixWorld).y); });
+  const h = top - mesh.position.y + 0.16; return top > -Infinity ? { h, w: h * 0.95 } : { h: size.y, w: Math.max(size.x, size.z) };
+}
+// The body's real extent. Box3.setFromObject reads a skinned mesh's raw geometry, which for the scanned
+// bodies is far off (30-50 m wide, 4-7 m tall), so projectile hitboxes used to float over many foes.
+const _bv = new THREE.Vector3(), _bb = new THREE.Box3();
+function bodyBox(root) {
+  root.updateMatrixWorld(true); const box = new THREE.Box3();
+  root.traverseVisible(o => {
+    if (!o.isMesh || !o.geometry?.attributes?.position) return;
+    if (o.isSkinnedMesh && o.skeleton) { o.skeleton.update?.(); const n = o.geometry.attributes.position.count, st = Math.max(1, Math.ceil(n / 600));
+      for (let i = 0; i < n; i += st) { o.getVertexPosition(i, _bv); box.expandByPoint(_bv.applyMatrix4(o.matrixWorld)); } return; }
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); _bb.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld); box.union(_bb);
+  });
+  if (box.isEmpty()) box.setFromObject(root);
+  return box;
+}
+// Swept test of a shot moving from a to b against an enemy's upright capsule (feet to head), so fast or
+// low shots no longer slip past small, tall or low-slung foes between frames.
+function shotHits(e, a, b, pad = 0.25) {
+  const k = (e.mesh.scale.x || 1) / (e.hs0 || 1), p = e.mesh.position, lo = p.y + (e.hy || 0) * k, hi = lo + (e.hh || e.cy * 1.8) * k, r = (e.hr || e.rad) * k + pad;
+  const len = a.distanceTo(b), n = Math.max(1, Math.ceil(len / 0.2));
+  if (Math.hypot((a.x + b.x) / 2 - p.x, (a.z + b.z) / 2 - p.z) > r + len / 2 + 0.1) return false;
+  for (let i = 1; i <= n; i++) { const t = i / n, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t;
+    const dh = Math.hypot(x - p.x, z - p.z), dy = y < lo ? lo - y : y > hi ? y - hi : 0; if (dh * dh + dy * dy < r * r) return true; }
+  return false;
+}
 function spawn(key, x, z, camp = null) {
   const def = ENEMIES[key], mesh = bake(def.build());
   const lights = []; mesh.traverse(o => { if (o.isLight && !def.boss) lights.push(o); }); lights.forEach(l => l.parent.remove(l));
   scene.add(mesh); mesh.position.set(x, H(x, z), z);
-  const box = new THREE.Box3().setFromObject(mesh), size = box.getSize(new THREE.Vector3());
+  const box = new THREE.Box3().setFromObject(mesh), size = box.getSize(new THREE.Vector3()), aim = shotSize(mesh, size), hb = bodyBox(mesh), hbS = hb.getSize(new THREE.Vector3());
   const e = { key, def, mesh, camp, L: 1, hp: 1, mhp: 1, dmgK: 1, home: new THREE.Vector2(x, z), state: 'idle', wt: 0, cd: 1, rcd: 2, wind: 0, dead: false, deathT: 0, walk: Math.random() * 5, tx: x, tz: z, hitT: 0,
-    cy: size.y * 0.55, rad: Math.max(0.5, Math.min(2.5, Math.max(size.x, size.z) * 0.35)), alt: 0, slow: 0, fear: 0, stun: 0, poison: 0, poisonT: 0, burnT: 0, charge: 0, hostile: !def.peaceful && !def.wild, respawnT: 0 };
+    cy: aim.h * 0.55, rad: Math.max(0.5, Math.min(2.5, Math.max(size.x, size.z) * 0.35)), shotR: Math.max(0.5, Math.min(2.5, aim.w * 0.35)), hh: Math.max(0.3, hbS.y), hr: Math.max(0.25, Math.min(3, Math.max(hbS.x, hbS.z) * 0.38)), hy: hb.min.y - mesh.position.y, hs0: mesh.scale.x || 1, alt: 0, slow: 0, fear: 0, stun: 0, poison: 0, poisonT: 0, burnT: 0, charge: 0, hostile: !def.peaceful && !def.wild, respawnT: 0 };
   reset(e); enemies.push(e); return e;
 }
 // Nothing you meet is ever far above you: a creature is held to a few levels over yours (bosses and named foes a little more),
@@ -912,7 +942,7 @@ function readMark(mk) {
 }
 function huntDone(e) { const h = S.hunt; if (!h) return; S.gold += h.gold; train('hunt', 8); S.hunt = null; if (S.tracked === 'hunt') S.tracked = 'main'; if (C().lvl < SK.MAX_LEVEL) { C().lvlPts += SK.lvlNeed(C().lvl) / 12; levelReady(); } msg(`Hunt complete: the ${h.name} is down. +${h.gold} gold. Skin it for prime trophies.`, 'gold'); }
 // ---------- elder beasts (content.js ELDERS) ----------
-function makeElder(e, p) { e.elder = true; e.rematch = !!S.elders?.[p.id] && C().lvl >= SK.MAX_LEVEL; e.def = { ...e.def, name: p.elder.name + (e.rematch ? ', Risen Again' : ''), boss: true, behav: { ...(e.def.behav || {}), regen: 0, summon: 0, fleeLow: 0 } }; e.mesh.scale.multiplyScalar(1.6); e.cy *= 1.6; e.rad = Math.min(3.5, e.rad * 1.6); }
+function makeElder(e, p) { e.elder = true; e.rematch = !!S.elders?.[p.id] && C().lvl >= SK.MAX_LEVEL; e.def = { ...e.def, name: p.elder.name + (e.rematch ? ', Risen Again' : ''), boss: true, behav: { ...(e.def.behav || {}), regen: 0, summon: 0, fleeLow: 0 } }; e.mesh.scale.multiplyScalar(1.6); e.cy *= 1.6; e.rad = Math.min(3.5, e.rad * 1.6); e.shotR = Math.min(3.5, e.shotR * 1.6); }
 function elderSpoils(e, loot) { // the rewards are worth the long fight
   const L = C().lvl, tr = e.def.tradition, more = [];
   const re = !!e.rematch; loot.gold = (loot.gold || 0) + Math.round((1500 + L * 60) * (re ? 1.6 : 1));
@@ -2441,7 +2471,7 @@ function castNow() {
   if (sp.dtype && !sp.beam) shoot(eye.clone().addScaledVector(dir, 1.2), dir, { color: sp.color, speed: 36, player: 1, dmg: sp.dmg * pw, dtype: sp.dtype, slow: sp.slow, skill: sp.skill, drain: sp.drain, stun: sp.stun, root: sp.root, unravel: sp.unravel, push: sp.push, mana: sp.mana, burn: sp.burn && sp.burn * pw, fright: sp.fright, mend: sp.mend, chain: sp.chain });
   else if (sp.beam) {
     let best = null, bt = 32;
-    for (const e of enemies) { if (e.dead || !e.mesh.visible) continue; const c = e.mesh.position.clone().setY(e.mesh.position.y + e.cy), v = c.clone().sub(eye), t = v.dot(dir); if (t < 0 || t > bt) continue; if (v.addScaledVector(dir, -t).length() < e.rad + 0.6) { best = e; bt = t; } }
+    for (const e of enemies) { if (e.dead || !e.mesh.visible) continue; const c = e.mesh.position.clone().setY(e.mesh.position.y + e.cy), v = c.clone().sub(eye), t = v.dot(dir); if (t < 0 || t > bt) continue; if (v.addScaledVector(dir, -t).length() < e.shotR + 0.6) { best = e; bt = t; } }
     beam(eye.clone().addScaledVector(dir, 0.8).add(new THREE.Vector3(0, -0.2, 0)), eye.clone().addScaledVector(dir, bt), sp.dtype === 'moon' ? 0xd8e4ff : sp.dtype === 'void' ? 0x6a30a0 : sp.dtype === 'drain' ? 0xc0fff0 : 0xbfe0ff);
     if (best) { hitEnemy(best, sp.dmg * pw, sp.dtype || 'shock', 'spell', { stun: sp.stun, root: sp.root, unravel: sp.unravel, push: sp.push, mana: sp.mana, burn: sp.burn && sp.burn * pw, fright: sp.fright, mend: sp.mend, chain: sp.chain }); train(sp.skill, 1); }
   }
@@ -3091,11 +3121,12 @@ function updateEnemies(dt) {
     a.mesh.position.y = H(a.mesh.position.x, a.mesh.position.z); a.walk += dt * mv; M.animate(a.mesh, dt, { speed: mv, atk: a.cd > 0.75 ? (1.1 - a.cd) / 0.35 : -1 });
   }
 }
+const tmpShot = new THREE.Vector3();
 function updateShots(dt) {
   for (let i = shots.length - 1; i >= 0; i--) {
-    const b = shots[i]; b.life -= dt; if (b.gravity) b.v.y -= b.gravity * dt; b.m.position.addScaledVector(b.v, dt); if (b.arrow) b.m.lookAt(b.m.position.clone().add(b.v));
+    const b = shots[i]; b.life -= dt; if (b.gravity) b.v.y -= b.gravity * dt; const a0 = tmpShot.copy(b.m.position); b.m.position.addScaledVector(b.v, dt); if (b.arrow) b.m.lookAt(b.m.position.clone().add(b.v));
     let hit = b.life <= 0 || b.m.position.y < H(b.m.position.x, b.m.position.z);
-    if (b.player) for (const e of enemies) { if (e.dead || !e.mesh.visible) continue; tmp.copy(e.mesh.position); tmp.y += e.cy; if (tmp.distanceTo(b.m.position) < e.rad + 0.4) { const hp0 = e.hp; hitEnemy(e, b.dmg * (b.drain && e.def.undead ? 0.3 : 1), b.dtype, b.guard ? 'guard' : b.fromAlly ? 'ally' : b.arrow ? 'arrow' : 'spell', { slow: b.slow, stun: b.stun, root: b.root, unravel: b.unravel, push: b.push, mana: b.mana, burn: b.burn, fright: b.fright, mend: b.mend, chain: b.chain }); if (b.drain) P.hp = Math.min(D.mhp, P.hp + Math.max(0, hp0 - Math.max(0, e.hp)) * 0.5); train(b.skill, 1); hit = true; break; } }
+    if (b.player) for (const e of enemies) { if (e.dead || !e.mesh.visible) continue; if (shotHits(e, a0, b.m.position)) { const hp0 = e.hp; hitEnemy(e, b.dmg * (b.drain && e.def.undead ? 0.3 : 1), b.dtype, b.guard ? 'guard' : b.fromAlly ? 'ally' : b.arrow ? 'arrow' : 'spell', { slow: b.slow, stun: b.stun, root: b.root, unravel: b.unravel, push: b.push, mana: b.mana, burn: b.burn, fright: b.fright, mend: b.mend, chain: b.chain }); if (b.drain) P.hp = Math.min(D.mhp, P.hp + Math.max(0, hp0 - Math.max(0, e.hp)) * 0.5); train(b.skill, 1); hit = true; break; } }
     if (b.enemy) { tmp.copy(P.pos); tmp.y += 1; if (tmp.distanceTo(b.m.position) < 0.9) { hurtPlayer(b.dmg, b.dtype, b.enemy, 'ranged'); if (b.slow) P.slow = b.slow; if (b.poison && !D.fx.poisonRes) { P.poison = b.poison; P.poisonT = 4; } hit = true; } }
     if (hit) { if (!b.arrow && !b.rock) burst(b.m.position, b.color, 2); scene.remove(b.m); shots.splice(i, 1); }
   }
