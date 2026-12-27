@@ -1,0 +1,58 @@
+{
+"grass": {
+"src": "Poly Haven: leafy_grass",
+"avgR": 0.685
+},
+"tdirt": {
+"src": "Poly Haven: forest_ground_04",
+"avgR": 0.901
+},
+"trock": {
+"src": "Poly Haven: rock_face",
+"avgR": 0.835
+},
+"sand": {
+"src": "Poly Haven: sand_01",
+"avgR": 0.989
+},
+"stone": {
+"src": "Poly Haven: castle_wall_slates",
+"avgR": 0.522
+},
+"plaster": {
+"src": "Poly Haven: plastered_wall",
+"avgR": 0.912
+},
+"plank": {
+"src": "Poly Haven: old_planks_02",
+"avgR": 0.674
+},
+"thatch": {
+"src": "Poly Haven: thatch_roof_angled",
+"avgR": 0.892
+},
+"shingle": {
+"src": "Poly Haven: roof_slates_02",
+"avgR": 0.845
+},
+"brick": {
+"src": "Poly Haven: medieval_red_brick",
+"avgR": 0.937
+},
+"bark": {
+"src": "Poly Haven: bark_brown_02",
+"avgR": 0.902
+},
+"leather": {
+"src": "Poly Haven: brown_leather",
+"avgR": 0.662
+},
+"cloth": {
+"src": "Poly Haven: rough_linen",
+"avgR": 0.718
+},
+"mudbrick": {
+"src": "Made for the game from the Poly Haven plastered_wall scan with procedural mudbrick",
+"avgR": 0.893
+}
+}
